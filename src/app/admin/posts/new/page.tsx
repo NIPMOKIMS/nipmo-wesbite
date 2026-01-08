@@ -1,334 +1,464 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import dynamic from 'next/dynamic'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import 'react-quill/dist/quill.snow.css'
+import { cn, generateSlug } from '@/lib/utils'
+import RichTextEditor from '@/components/admin/RichTextEditor'
+import ImageUpload from '@/components/admin/ImageUpload'
+import {
+  ArrowLeft,
+  Save,
+  Send,
+  Calendar,
+  Clock,
+  Eye,
+  User,
+  Loader2,
+  FileText,
+} from 'lucide-react'
 
-// Import Quill dynamically to avoid SSR issues
-const ReactQuill = dynamic(() => import('react-quill'), { ssr: false })
-
-interface BlogPost {
-  id: number
-  title: string
-  excerpt: string
-  content: string
-  image: string
-  category: string
-  author: string
-  date: string
-  readTime: string
-  views: string
+interface Category {
+  id: string
+  name: string
   slug: string
-  videoUrl?: string
-  featured?: boolean
 }
 
-const categories = [
-  'DSTI/ NIPMO news',
-  'OTT Publications & Articles',
-  'In the media'
+const defaultCategories: Category[] = [
+  { id: '1', name: 'DSTI/ NIPMO news', slug: 'dsti-nipmo-news' },
+  { id: '2', name: 'OTT Publications & Articles', slug: 'ott-publications-articles' },
+  { id: '3', name: 'In the media', slug: 'in-the-media' },
 ]
 
-export default function NewPost() {
+export default function NewPostPage() {
   const router = useRouter()
+  const [categories, setCategories] = useState<Category[]>(defaultCategories)
+  const [isSaving, setIsSaving] = useState(false)
+  const [saveType, setSaveType] = useState<'draft' | 'publish'>('draft')
+
   const [formData, setFormData] = useState({
     title: '',
-    excerpt: '',
+    slug: '',
+    categoryId: '',
+    author: 'By NIPMO',
+    publicationDate: new Date().toISOString().split('T')[0],
+    readTime: 5,
     content: '',
-    category: 'DSTI/ NIPMO news',
-    author: 'NIPMO',
-    thumbnailUrl: '',
-    imageUrl: '',
-    videoUrl: '',
-    featured: false
+    metaDescription: '',
+    status: 'Draft' as 'Draft' | 'Published',
+    featuredImage: null as string | null,
   })
-  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null)
-  const [thumbnailPreview, setThumbnailPreview] = useState('')
-  const [saving, setSaving] = useState(false)
+
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false)
 
   useEffect(() => {
-    // Check authentication
-    const session = localStorage.getItem('nipmo_admin_session')
-    if (!session) {
-      router.push('/admin/login')
-    }
-  }, [router])
+    fetchCategories()
+  }, [])
 
-  const handleThumbnailChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      setThumbnailFile(file)
-      const reader = new FileReader()
-      reader.onloadend = () => {
-        setThumbnailPreview(reader.result as string)
-        setFormData({ ...formData, thumbnailUrl: reader.result as string })
+  // Auto-generate slug from title
+  useEffect(() => {
+    if (!slugManuallyEdited && formData.title) {
+      setFormData((prev) => ({
+        ...prev,
+        slug: generateSlug(prev.title),
+      }))
+    }
+  }, [formData.title, slugManuallyEdited])
+
+  const fetchCategories = async () => {
+    try {
+      // In production: const res = await fetch('/api/admin/categories')
+      // Using mock data for now
+      setCategories(defaultCategories)
+      if (defaultCategories.length > 0) {
+        setFormData((prev) => ({ ...prev, categoryId: defaultCategories[0].id }))
       }
-      reader.readAsDataURL(file)
+    } catch (error) {
+      console.error('Error fetching categories:', error)
     }
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    setSaving(true)
+  const handleSlugChange = (value: string) => {
+    setSlugManuallyEdited(true)
+    setFormData((prev) => ({ ...prev, slug: generateSlug(value) }))
+  }
 
-    // Get existing posts
-    const storedPosts = localStorage.getItem('nipmo_blog_posts')
-    const posts = storedPosts ? JSON.parse(storedPosts) as BlogPost[] : []
+  const handleImageSelect = useCallback((file: File | null, url: string | null) => {
+    setFormData((prev) => ({ ...prev, featuredImage: url }))
+  }, [])
 
-    // Create new post
-    const newPost = {
-      id: posts.length > 0 ? Math.max(...posts.map((p: BlogPost) => p.id)) + 1 : 1,
-      title: formData.title,
-      excerpt: formData.excerpt,
-      content: formData.content,
-      image: formData.thumbnailUrl || formData.imageUrl || 'https://ext.same-assets.com/4026891959/4105253294.png',
-      videoUrl: formData.videoUrl || undefined,
-      category: formData.category,
-      author: formData.author,
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      readTime: `${Math.ceil(formData.content.split(' ').length / 200)} min read`,
-      views: '0 views',
-      featured: formData.featured,
-      slug: formData.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  const handleSave = async (status: 'Draft' | 'Published') => {
+    if (!formData.title.trim()) {
+      alert('Please enter a title')
+      return
     }
 
-    // Save to localStorage
-    posts.push(newPost)
-    localStorage.setItem('nipmo_blog_posts', JSON.stringify(posts))
+    setIsSaving(true)
+    setSaveType(status === 'Draft' ? 'draft' : 'publish')
 
-    // Redirect to dashboard
-    setTimeout(() => {
-      router.push('/admin/dashboard')
-    }, 500)
+    try {
+      const postData = {
+        ...formData,
+        status,
+      }
+
+      // In production: await fetch('/api/admin/posts', { method: 'POST', body: JSON.stringify(postData) })
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+
+      router.push('/admin/posts')
+    } catch (error) {
+      console.error('Error saving post:', error)
+      alert('Failed to save post')
+    } finally {
+      setIsSaving(false)
+    }
   }
 
-  const quillModules = {
-    toolbar: [
-      [{ header: [1, 2, 3, false] }],
-      ['bold', 'italic', 'underline', 'strike'],
-      [{ list: 'ordered' }, { list: 'bullet' }],
-      [{ align: [] }],
-      ['link', 'image', 'video'],
-      ['blockquote', 'code-block'],
-      [{ color: [] }, { background: [] }],
-      ['clean']
-    ]
-  }
+  const selectedCategory = categories.find((c) => c.id === formData.categoryId)
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="space-y-6">
       {/* Header */}
-      <header className="bg-white border-b border-gray-200">
-        <div className="container mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-4">
-              <Link href="/admin/dashboard">
-                <Button variant="ghost" size="sm">
-                  <svg className="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" />
-                  </svg>
-                  Back to Dashboard
-                </Button>
-              </Link>
-              <h1 className="text-xl font-bold text-gray-900">Create New Post</h1>
-            </div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <Link href="/admin/posts">
+            <Button variant="ghost" size="sm" className="text-gray-500">
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Back
+            </Button>
+          </Link>
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Create New Post</h1>
+            <p className="text-sm text-gray-500 mt-1">
+              Write and publish a new blog post
+            </p>
           </div>
         </div>
-      </header>
 
-      {/* Main Content */}
-      <main className="container mx-auto px-4 py-8 max-w-5xl">
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Basic Information */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Basic Information</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
+        <div className="flex items-center gap-3">
+          <Button
+            variant="outline"
+            onClick={() => handleSave('Draft')}
+            disabled={isSaving}
+          >
+            {isSaving && saveType === 'draft' ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4 mr-2" />
+            )}
+            Save as Draft
+          </Button>
+          <Button
+            className="bg-[#a4ba36] hover:bg-[#93a730] text-white"
+            onClick={() => handleSave('Published')}
+            disabled={isSaving}
+          >
+            {isSaving && saveType === 'publish' ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <Send className="w-4 h-4 mr-2" />
+            )}
+            Publish
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        {/* Main Content */}
+        <div className="xl:col-span-2 space-y-6">
+          {/* Title & Slug */}
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+            <div className="space-y-4">
               <div>
-                <label htmlFor="title" className="block text-sm font-medium text-gray-700 mb-2">
-                  Post Title *
+                <label
+                  htmlFor="title"
+                  className="block text-sm font-medium text-gray-700 mb-2"
+                >
+                  Title <span className="text-red-500">*</span>
                 </label>
-                <Input
+                <input
                   id="title"
                   type="text"
                   value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  placeholder="Enter post title"
-                  required
-                  className="w-full"
+                  onChange={(e) =>
+                    setFormData((prev) => ({ ...prev, title: e.target.value }))
+                  }
+                  placeholder="Enter post title..."
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg text-lg font-medium focus:ring-2 focus:ring-[#a4ba36]/20 focus:border-[#a4ba36] outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label htmlFor="excerpt" className="block text-sm font-medium text-gray-700 mb-2">
-                  Excerpt *
+                <label
+                  htmlFor="slug"
+                  className="block text-sm font-medium text-gray-700 mb-2"
+                >
+                  Slug
                 </label>
-                <textarea
-                  id="excerpt"
-                  value={formData.excerpt}
-                  onChange={(e) => setFormData({ ...formData, excerpt: e.target.value })}
-                  placeholder="Brief description of the post"
-                  required
-                  rows={3}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-[#a4ba36] focus:border-[#a4ba36]"
-                />
+                <div className="flex items-center">
+                  <span className="px-4 py-2.5 bg-gray-100 border border-r-0 border-gray-300 rounded-l-lg text-sm text-gray-500">
+                    /blog/
+                  </span>
+                  <input
+                    id="slug"
+                    type="text"
+                    value={formData.slug}
+                    onChange={(e) => handleSlugChange(e.target.value)}
+                    placeholder="post-slug"
+                    className="flex-1 px-4 py-2.5 border border-gray-300 rounded-r-lg text-sm focus:ring-2 focus:ring-[#a4ba36]/20 focus:border-[#a4ba36] outline-none transition-all"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Featured Image */}
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              Featured Image
+            </h2>
+            <ImageUpload
+              onImageSelect={handleImageSelect}
+              currentImage={formData.featuredImage}
+            />
+          </div>
+
+          {/* Content Editor */}
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">Content</h2>
+            <RichTextEditor
+              content={formData.content}
+              onChange={(content) =>
+                setFormData((prev) => ({ ...prev, content }))
+              }
+              placeholder="Start writing your post content..."
+            />
+          </div>
+
+          {/* SEO / Meta Description */}
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              SEO Settings
+            </h2>
+            <div>
+              <label
+                htmlFor="metaDescription"
+                className="block text-sm font-medium text-gray-700 mb-2"
+              >
+                Meta Description
+              </label>
+              <textarea
+                id="metaDescription"
+                value={formData.metaDescription}
+                onChange={(e) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    metaDescription: e.target.value,
+                  }))
+                }
+                placeholder="Brief description for search engines (150-160 characters recommended)"
+                rows={3}
+                maxLength={160}
+                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#a4ba36]/20 focus:border-[#a4ba36] outline-none transition-all resize-none"
+              />
+              <p className="text-xs text-gray-400 mt-1">
+                {formData.metaDescription.length}/160 characters
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Sidebar */}
+        <div className="space-y-6">
+          {/* Post Settings */}
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">
+              Post Settings
+            </h2>
+
+            <div className="space-y-4">
+              {/* Category */}
+              <div>
+                <label
+                  htmlFor="category"
+                  className="block text-sm font-medium text-gray-700 mb-2"
+                >
+                  Category
+                </label>
+                <select
+                  id="category"
+                  value={formData.categoryId}
+                  onChange={(e) =>
+                    setFormData((prev) => ({ ...prev, categoryId: e.target.value }))
+                  }
+                  className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#a4ba36]/20 focus:border-[#a4ba36] outline-none bg-white"
+                >
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="category" className="block text-sm font-medium text-gray-700 mb-2">
-                    Category *
-                  </label>
-                  <select
-                    id="category"
-                    value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-[#a4ba36] focus:border-[#a4ba36]"
-                  >
-                    {categories.map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="author" className="block text-sm font-medium text-gray-700 mb-2">
-                    Author *
-                  </label>
-                  <Input
+              {/* Author */}
+              <div>
+                <label
+                  htmlFor="author"
+                  className="block text-sm font-medium text-gray-700 mb-2"
+                >
+                  Author
+                </label>
+                <div className="relative">
+                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
                     id="author"
                     type="text"
                     value={formData.author}
-                    onChange={(e) => setFormData({ ...formData, author: e.target.value })}
-                    placeholder="Author name"
-                    required
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, author: e.target.value }))
+                    }
+                    placeholder="By NIPMO"
+                    className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#a4ba36]/20 focus:border-[#a4ba36] outline-none transition-all"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center">
-                <input
-                  id="featured"
-                  type="checkbox"
-                  checked={formData.featured}
-                  onChange={(e) => setFormData({ ...formData, featured: e.target.checked })}
-                  className="h-4 w-4 text-[#a4ba36] focus:ring-[#a4ba36] border-gray-300 rounded"
-                />
-                <label htmlFor="featured" className="ml-2 block text-sm text-gray-700">
-                  Mark as Featured Post
-                </label>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Content Editor */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Post Content</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="bg-white rounded-md">
-                <ReactQuill
-                  theme="snow"
-                  value={formData.content}
-                  onChange={(content) => setFormData({ ...formData, content })}
-                  modules={quillModules}
-                  placeholder="Write your post content here..."
-                  className="h-96 mb-12"
-                />
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Media */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Media</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {/* Thumbnail Upload */}
+              {/* Publication Date */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Thumbnail Image *
+                <label
+                  htmlFor="publicationDate"
+                  className="block text-sm font-medium text-gray-700 mb-2"
+                >
+                  Publication Date
                 </label>
-                <div className="space-y-2">
-                  <div className="flex items-center space-x-4">
-                    <label className="flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md cursor-pointer hover:bg-gray-50">
-                      <svg className="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20">
-                        <path d="M5.5 13a3.5 3.5 0 01-.369-6.98 4 4 0 117.753-1.977A4.5 4.5 0 1113.5 13H11V9.413l1.293 1.293a1 1 0 001.414-1.414l-3-3a1 1 0 00-1.414 0l-3 3a1 1 0 001.414 1.414L9 9.414V13H5.5z" />
-                        <path d="M9 13h2v5a1 1 0 11-2 0v-5z" />
-                      </svg>
-                      Upload Image
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleThumbnailChange}
-                        className="hidden"
-                      />
-                    </label>
-                    <span className="text-sm text-gray-500">or</span>
-                    <Input
-                      type="url"
-                      value={formData.imageUrl}
-                      onChange={(e) => setFormData({ ...formData, imageUrl: e.target.value })}
-                      placeholder="Enter image URL"
-                      className="flex-1"
-                    />
-                  </div>
-                  {(thumbnailPreview || formData.imageUrl) && (
-                    <div className="mt-4">
-                      <img
-                        src={thumbnailPreview || formData.imageUrl}
-                        alt="Thumbnail preview"
-                        className="w-full h-48 object-cover rounded-md"
-                      />
-                    </div>
-                  )}
+                <div className="relative">
+                  <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    id="publicationDate"
+                    type="date"
+                    value={formData.publicationDate}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        publicationDate: e.target.value,
+                      }))
+                    }
+                    className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#a4ba36]/20 focus:border-[#a4ba36] outline-none transition-all"
+                  />
                 </div>
               </div>
 
-              {/* Video URL */}
+              {/* Read Time */}
               <div>
-                <label htmlFor="videoUrl" className="block text-sm font-medium text-gray-700 mb-2">
-                  Video URL (Optional)
+                <label
+                  htmlFor="readTime"
+                  className="block text-sm font-medium text-gray-700 mb-2"
+                >
+                  Read Time (minutes)
                 </label>
-                <Input
-                  id="videoUrl"
-                  type="url"
-                  value={formData.videoUrl}
-                  onChange={(e) => setFormData({ ...formData, videoUrl: e.target.value })}
-                  placeholder="https://www.youtube.com/watch?v=..."
-                />
-                <p className="text-xs text-gray-500 mt-1">
-                  Add a YouTube video URL to embed it in the post
-                </p>
+                <div className="relative">
+                  <Clock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    id="readTime"
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={formData.readTime}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        readTime: parseInt(e.target.value) || 1,
+                      }))
+                    }
+                    className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#a4ba36]/20 focus:border-[#a4ba36] outline-none transition-all"
+                  />
+                </div>
               </div>
-            </CardContent>
-          </Card>
 
-          {/* Actions */}
-          <div className="flex items-center justify-end space-x-4">
-            <Link href="/admin/dashboard">
-              <Button type="button" variant="outline">
-                Cancel
-              </Button>
-            </Link>
-            <Button
-              type="submit"
-              className="bg-[#a4ba36] hover:bg-[#94a632] text-white"
-              disabled={saving}
-            >
-              {saving ? 'Publishing...' : 'Publish Post'}
-            </Button>
+              {/* Status Toggle */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Status
+                </label>
+                <div className="flex rounded-lg border border-gray-300 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormData((prev) => ({ ...prev, status: 'Draft' }))
+                    }
+                    className={cn(
+                      'flex-1 px-4 py-2 text-sm font-medium transition-colors',
+                      formData.status === 'Draft'
+                        ? 'bg-gray-100 text-gray-900'
+                        : 'bg-white text-gray-500 hover:bg-gray-50'
+                    )}
+                  >
+                    Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormData((prev) => ({ ...prev, status: 'Published' }))
+                    }
+                    className={cn(
+                      'flex-1 px-4 py-2 text-sm font-medium transition-colors',
+                      formData.status === 'Published'
+                        ? 'bg-[#a4ba36] text-white'
+                        : 'bg-white text-gray-500 hover:bg-gray-50'
+                    )}
+                  >
+                    Published
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
-        </form>
-      </main>
+
+          {/* Preview Card */}
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-semibold text-gray-900">Preview</h2>
+              <Eye className="w-4 h-4 text-gray-400" />
+            </div>
+
+            <div className="border border-gray-200 rounded-lg overflow-hidden">
+              {/* Preview Image */}
+              <div className="aspect-video bg-gray-100 relative">
+                {formData.featuredImage ? (
+                  <img
+                    src={formData.featuredImage}
+                    alt="Preview"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <FileText className="w-12 h-12 text-gray-300" />
+                  </div>
+                )}
+              </div>
+
+              {/* Preview Content */}
+              <div className="p-4">
+                {selectedCategory && (
+                  <span className="inline-block px-2 py-1 bg-[#a4ba36]/10 text-[#a4ba36] text-xs font-medium rounded mb-2">
+                    {selectedCategory.name}
+                  </span>
+                )}
+                <h3 className="font-semibold text-gray-900 text-sm line-clamp-2 mb-2">
+                  {formData.title || 'Post Title'}
+                </h3>
+                <div className="flex items-center gap-3 text-xs text-gray-500">
+                  <span>{formData.author || 'By NIPMO'}</span>
+                  <span>•</span>
+                  <span>{formData.readTime} min read</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

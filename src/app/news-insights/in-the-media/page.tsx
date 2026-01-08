@@ -1,170 +1,337 @@
-'use client'
+"use client"
 
-import React, { useState } from 'react'
-import Link from 'next/link'
-import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
+import { Input } from "@/components/ui/input"
+import { Button } from "@/components/ui/button"
+import { useState, useEffect, useMemo, useCallback } from "react"
 import Header from "@/components/Header"
+import BlogCard, { BlogCardSkeleton } from "@/components/BlogCard"
+import ResourcePageFooter from "@/components/ResourcePageFooter"
+import Link from "next/link"
 
-const blogPosts = [
-  {
-    id: 2,
-    title: "Unlocking South Africa's Research Potential: Insights from the National Science Technology Forum",
-    excerpt: "At the recent National Science Technology Forum (NSTF) event, Ms. Jetane Charsley, Head of the National Intellectual Property Management...",
-    image: "https://ext.same-assets.com/4026891959/638473749.jpg",
-    category: "In the media",
-    author: "NIPMO",
-    date: "Dec 9, 2024",
-    readTime: "2 min read",
-    views: "17 views"
-  },
-  {
-    id: 6,
-    title: "Media Coverage: NIPMO's Impact on Innovation Landscape",
-    excerpt: "Recent media coverage highlighting NIPMO's role in fostering innovation and supporting research commercialization...",
-    image: "https://ext.same-assets.com/4026891959/2554776892.webp",
-    category: "In the media",
-    author: "Media Relations",
-    date: "Nov 8, 2024",
-    readTime: "3 min read",
-    views: "45 views"
+interface Post {
+  id: string
+  title: string
+  slug: string
+  excerpt: string | null
+  featuredImage: string | null
+  authorName: string | null
+  readTime: number | null
+  metaDescription: string | null
+  views: number
+  publicationDate: string | null
+  createdAt: string
+  category: {
+    id: string
+    name: string
+    slug: string
+  } | null
+}
+
+interface PostsResponse {
+  posts: Post[]
+  pagination: {
+    page: number
+    limit: number
+    total: number
+    totalPages: number
   }
-]
+}
 
-const categories = [
-  "All Posts",
-  "DSTI/ NIPMO news",
-  "OTT Publications & Articles",
-  "In the media"
-]
+const CATEGORY_SLUG = "in-the-media"
+const CATEGORY_NAME = "In the Media"
+const CATEGORY_DESCRIPTION = "NIPMO in the news - media coverage, press releases, and featured articles about intellectual property management in South Africa."
 
 export default function InTheMedia() {
   const [searchQuery, setSearchQuery] = useState("")
+  const [posts, setPosts] = useState<Post[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [totalPosts, setTotalPosts] = useState(0)
+  const postsPerPage = 9
 
-  const filteredPosts = blogPosts.filter(post => {
-    const matchesSearch = post.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                         post.excerpt.toLowerCase().includes(searchQuery.toLowerCase())
-    return matchesSearch
-  })
+  // Fetch posts
+  const fetchPosts = useCallback(async () => {
+    try {
+      setIsLoading(true)
+      setError(null)
+
+      const url = `/api/posts?page=${currentPage}&limit=${postsPerPage}&category=${CATEGORY_SLUG}`
+      const response = await fetch(url)
+      if (!response.ok) throw new Error('Failed to fetch posts')
+
+      const data: PostsResponse = await response.json()
+      setPosts(data.posts)
+      setTotalPages(data.pagination.totalPages)
+      setTotalPosts(data.pagination.total)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An error occurred')
+    } finally {
+      setIsLoading(false)
+    }
+  }, [currentPage, postsPerPage])
+
+  useEffect(() => {
+    fetchPosts()
+  }, [fetchPosts])
+
+  // Filter posts by search query (client-side)
+  const filteredPosts = useMemo(() => {
+    if (!searchQuery) return posts
+    const query = searchQuery.toLowerCase()
+    return posts.filter(post =>
+      post.title.toLowerCase().includes(query) ||
+      (post.excerpt && post.excerpt.toLowerCase().includes(query)) ||
+      (post.authorName && post.authorName.toLowerCase().includes(query))
+    )
+  }, [searchQuery, posts])
+
+  // Pagination handlers
+  const handlePrevPage = () => {
+    if (currentPage > 1) {
+      setCurrentPage(prev => prev - 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const handleNextPage = () => {
+    if (currentPage < totalPages) {
+      setCurrentPage(prev => prev + 1)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const handlePageClick = (page: number) => {
+    setCurrentPage(page)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  // Generate page numbers for pagination
+  const getPageNumbers = () => {
+    const pages: (number | string)[] = []
+    const maxVisiblePages = 5
+
+    if (totalPages <= maxVisiblePages) {
+      for (let i = 1; i <= totalPages; i++) {
+        pages.push(i)
+      }
+    } else {
+      if (currentPage <= 3) {
+        for (let i = 1; i <= 4; i++) pages.push(i)
+        pages.push('...')
+        pages.push(totalPages)
+      } else if (currentPage >= totalPages - 2) {
+        pages.push(1)
+        pages.push('...')
+        for (let i = totalPages - 3; i <= totalPages; i++) pages.push(i)
+      } else {
+        pages.push(1)
+        pages.push('...')
+        for (let i = currentPage - 1; i <= currentPage + 1; i++) pages.push(i)
+        pages.push('...')
+        pages.push(totalPages)
+      }
+    }
+
+    return pages
+  }
 
   return (
     <div className="min-h-screen bg-white">
       <Header />
 
       {/* Hero Section */}
-      <section className="py-16 lg:py-20 bg-white text-center">
-        <div className="container mx-auto px-4">
-          <h1 className="text-4xl lg:text-5xl font-bold text-gray-900 mb-6">
-            In the Media
-          </h1>
-          <p className="text-lg text-gray-600 mb-8 max-w-3xl mx-auto leading-relaxed">
-            Media coverage, press releases, and external features highlighting NIPMO's work,
-            initiatives, and impact on South Africa's innovation ecosystem.
-          </p>
-          <Link href="/news-insights">
-            <Button variant="outline" className="border-[#a4ba36] text-[#a4ba36] hover:bg-[#a4ba36] hover:text-white px-8 py-3">
-              ← Back to All Posts
-            </Button>
-          </Link>
+      <section className="relative bg-gray-900 text-white py-16 lg:py-24">
+        <div className="absolute inset-0">
+          <img
+            src="https://ext.same-assets.com/4026891959/1746930974.jpeg"
+            alt="In the Media Background"
+            className="w-full h-full object-cover"
+            crossOrigin="anonymous"
+          />
+          <div className="absolute inset-0 bg-black bg-opacity-60" />
         </div>
-      </section>
+        <div className="relative container mx-auto px-4">
+          {/* Breadcrumb */}
+          <nav className="flex items-center gap-2 text-sm text-gray-300 mb-6">
+            <Link href="/news-insights" className="hover:text-white transition-colors">
+              News & Insights
+            </Link>
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+            </svg>
+            <span className="text-white">{CATEGORY_NAME}</span>
+          </nav>
 
-      {/* Search and Categories */}
-      <section className="py-8 bg-white border-b border-gray-200">
-        <div className="container mx-auto px-4">
-          <div className="mb-8">
-            <div className="relative max-w-md">
-              <input
-                type="text"
-                placeholder="Search media coverage..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#a4ba36] focus:border-transparent outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2 mb-8">
-            {categories.map((category) => (
-              <Link
-                key={category}
-                href={
-                  category === "All Posts" ? "/news-insights" :
-                  category === "DSTI/ NIPMO news" ? "/news-insights/dsti-nipmo" :
-                  category === "OTT Publications & Articles" ? "/news-insights/ott-publications" :
-                  "/news-insights/in-the-media"
-                }
-                className={`px-4 py-2 text-sm font-medium rounded-full transition-colors ${
-                  category === "In the media"
-                    ? 'bg-[#a4ba36] text-white'
-                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-                }`}
-              >
-                {category}
-              </Link>
-            ))}
-          </div>
-
-          <div className="mb-8">
-            <h2 className="text-2xl lg:text-3xl font-bold text-gray-900">
-              In the Media
-            </h2>
-            <p className="text-gray-600 mt-2">
-              {filteredPosts.length} {filteredPosts.length === 1 ? 'post' : 'posts'} found
+          <div className="max-w-3xl">
+            <h1 className="text-4xl lg:text-5xl font-bold mb-4">
+              {CATEGORY_NAME}
+            </h1>
+            <p className="text-lg lg:text-xl text-gray-200">
+              {CATEGORY_DESCRIPTION}
             </p>
           </div>
         </div>
       </section>
 
-      {/* Blog Posts */}
-      <section className="py-12 bg-white">
+      {/* Search Section */}
+      <section className="bg-gray-50 border-b border-gray-200">
         <div className="container mx-auto px-4">
-          <div className="grid gap-8 md:gap-12">
-            {filteredPosts.map((post) => (
-              <Card key={post.id} className="overflow-hidden border-0 shadow-sm hover:shadow-md transition-shadow">
-                <div className="grid md:grid-cols-3 gap-6">
-                  <div className="md:col-span-1">
-                    <img
-                      src={post.image}
-                      alt={post.title}
-                      className="w-full h-48 md:h-full object-cover"
-                      crossOrigin="anonymous"
-                    />
-                  </div>
-                  <div className="md:col-span-2 p-6">
-                    <div className="flex items-center gap-4 mb-3">
-                      <span className="inline-block px-3 py-1 text-xs font-medium text-[#a4ba36] bg-green-50 rounded-full">
-                        {post.category}
-                      </span>
-                      <span className="text-sm text-gray-500">{post.date}</span>
-                    </div>
-                    <h3 className="text-xl lg:text-2xl font-bold text-gray-900 mb-3">
-                      {post.title}
-                    </h3>
-                    <p className="text-gray-600 mb-4">
-                      {post.excerpt}
-                    </p>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3 text-sm text-gray-500">
-                        <span>By {post.author}</span>
-                        <span>•</span>
-                        <span>{post.readTime}</span>
-                        <span>•</span>
-                        <span>{post.views}</span>
-                      </div>
-                      <Link href={`/news-insights/article/${post.id}`}>
-                        <Button variant="outline" className="border-[#a4ba36] text-[#a4ba36] hover:bg-[#a4ba36] hover:text-white">
-                          Read More
-                        </Button>
-                      </Link>
-                    </div>
-                  </div>
+          <div className="py-6">
+            <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
+              {/* Search Bar */}
+              <div className="relative w-full sm:w-96">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                  <svg className="h-5 w-5 text-gray-400" fill="currentColor" viewBox="0 0 20 20">
+                    <path fillRule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clipRule="evenodd" />
+                  </svg>
                 </div>
-              </Card>
-            ))}
+                <Input
+                  type="text"
+                  placeholder="Search media coverage..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-10 pr-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#a4ba36] focus:border-[#a4ba36] w-full bg-white"
+                />
+              </div>
+
+              {/* Results Count */}
+              {!isLoading && !error && (
+                <p className="text-sm text-gray-500">
+                  Showing {filteredPosts.length} of {totalPosts} articles
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </section>
+
+      {/* Posts Grid */}
+      <section className="py-12 lg:py-16 bg-white">
+        <div className="container mx-auto px-4">
+          {/* Loading State */}
+          {isLoading && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {[...Array(6)].map((_, i) => (
+                <BlogCardSkeleton key={i} />
+              ))}
+            </div>
+          )}
+
+          {/* Error State */}
+          {error && (
+            <div className="text-center py-16">
+              <svg className="mx-auto h-16 w-16 text-red-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <h3 className="text-lg font-medium text-gray-900 mb-2">Failed to load articles</h3>
+              <p className="text-gray-500 mb-4">{error}</p>
+              <button
+                onClick={() => fetchPosts()}
+                className="text-[#a4ba36] hover:text-[#94a632] font-medium"
+              >
+                Try again
+              </button>
+            </div>
+          )}
+
+          {/* Posts Grid */}
+          {!isLoading && !error && filteredPosts.length > 0 && (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {filteredPosts.map((post) => (
+                  <BlogCard
+                    key={post.id}
+                    id={post.id}
+                    slug={post.slug}
+                    title={post.title}
+                    excerpt={post.excerpt}
+                    featuredImage={post.featuredImage}
+                    category={post.category}
+                    authorName={post.authorName}
+                    publicationDate={post.publicationDate}
+                    createdAt={post.createdAt}
+                    readTime={post.readTime}
+                    views={post.views}
+                  />
+                ))}
+              </div>
+
+              {/* Pagination */}
+              {totalPages > 1 && !searchQuery && (
+                <div className="mt-12 flex flex-col sm:flex-row items-center justify-center gap-4">
+                  <Button
+                    onClick={handlePrevPage}
+                    disabled={currentPage === 1}
+                    variant="outline"
+                    className="flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                    </svg>
+                    Previous
+                  </Button>
+
+                  <div className="flex items-center gap-2">
+                    {getPageNumbers().map((page, index) => (
+                      typeof page === 'number' ? (
+                        <button
+                          key={index}
+                          onClick={() => handlePageClick(page)}
+                          className={`w-10 h-10 rounded-lg text-sm font-medium transition-colors ${
+                            currentPage === page
+                              ? "bg-[#a4ba36] text-white"
+                              : "bg-white text-gray-600 hover:bg-gray-100 border border-gray-300"
+                          }`}
+                        >
+                          {page}
+                        </button>
+                      ) : (
+                        <span key={index} className="px-2 text-gray-400">...</span>
+                      )
+                    ))}
+                  </div>
+
+                  <Button
+                    onClick={handleNextPage}
+                    disabled={currentPage === totalPages}
+                    variant="outline"
+                    className="flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Next
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                    </svg>
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Empty State */}
+          {!isLoading && !error && filteredPosts.length === 0 && (
+            <div className="text-center py-16">
+              <svg className="mx-auto h-16 w-16 text-gray-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              <h3 className="text-lg font-medium text-gray-900 mb-2">No media coverage found</h3>
+              <p className="text-gray-500 mb-6">
+                {searchQuery
+                  ? "Try adjusting your search query to find what you're looking for."
+                  : "No media articles have been added to this category yet. Check back later."}
+              </p>
+              <Link href="/news-insights">
+                <Button variant="outline">
+                  ← Back to All News
+                </Button>
+              </Link>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <ResourcePageFooter />
     </div>
   )
 }

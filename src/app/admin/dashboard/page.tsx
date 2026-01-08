@@ -1,10 +1,19 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  FileText,
+  FolderOpen,
+  TrendingUp,
+  Star,
+  Plus,
+  Edit,
+  Trash2,
+  Eye,
+} from 'lucide-react'
 
 interface BlogPost {
   id: number
@@ -16,235 +25,289 @@ interface BlogPost {
   views: string
 }
 
+interface Resource {
+  id: number
+  title: string
+  category: string
+}
+
 export default function AdminDashboard() {
-  const router = useRouter()
   const [posts, setPosts] = useState<BlogPost[]>([])
+  const [resources, setResources] = useState<Resource[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    // Check authentication
-    const session = localStorage.getItem('nipmo_admin_session')
-    if (!session) {
-      router.push('/admin/login')
-      return
+    const loadData = async () => {
+      try {
+        // Load posts from API
+        const postsResponse = await fetch('/api/posts')
+        if (postsResponse.ok) {
+          const postsData = await postsResponse.json()
+          setPosts(postsData.posts || [])
+        }
+
+        // Load resources from API
+        const resourcesResponse = await fetch('/api/resources')
+        if (resourcesResponse.ok) {
+          const resourcesData = await resourcesResponse.json()
+          setResources(resourcesData.resources || [])
+        }
+      } catch (error) {
+        console.error('Error loading data:', error)
+      } finally {
+        setLoading(false)
+      }
     }
 
-    // Load posts from localStorage
-    const storedPosts = localStorage.getItem('nipmo_blog_posts')
-    if (storedPosts) {
-      setPosts(JSON.parse(storedPosts))
-    }
-    setLoading(false)
-  }, [router])
+    loadData()
+  }, [])
 
-  const handleLogout = () => {
-    localStorage.removeItem('nipmo_admin_session')
-    router.push('/admin/login')
-  }
-
-  const handleDelete = (id: number) => {
+  const handleDelete = async (id: number) => {
     if (confirm('Are you sure you want to delete this post?')) {
-      const updatedPosts = posts.filter(post => post.id !== id)
-      setPosts(updatedPosts)
-      localStorage.setItem('nipmo_blog_posts', JSON.stringify(updatedPosts))
+      try {
+        const response = await fetch(`/api/admin/posts/${id}`, {
+          method: 'DELETE',
+        })
+
+        if (response.ok) {
+          setPosts(posts.filter(post => post.id !== id))
+        }
+      } catch (error) {
+        console.error('Error deleting post:', error)
+      }
     }
   }
 
-  const toggleFeatured = (id: number) => {
-    const updatedPosts = posts.map(post =>
-      post.id === id ? { ...post, featured: !post.featured } : post
+  const toggleFeatured = async (id: number) => {
+    const post = posts.find(p => p.id === id)
+    if (!post) return
+
+    const updatedPosts = posts.map(p =>
+      p.id === id ? { ...p, featured: !p.featured } : p
     )
     setPosts(updatedPosts)
-    localStorage.setItem('nipmo_blog_posts', JSON.stringify(updatedPosts))
   }
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <p>Loading...</p>
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-4 border-[#a4ba36] border-t-transparent rounded-full animate-spin" />
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <header className="bg-white border-b border-gray-200">
-        <div className="container mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-4">
-              <img
-                src="https://ext.same-assets.com/4026891959/2039865706.jpeg"
-                alt="NIPMO Logo"
-                className="h-10 w-auto"
-                crossOrigin="anonymous"
-              />
-              <h1 className="text-xl font-bold text-gray-900">NIPMO CMS Dashboard</h1>
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
+          <p className="text-gray-600 mt-1">Welcome back! Here's an overview of your content.</p>
+        </div>
+        <Link href="/admin/posts/new">
+          <Button className="bg-[#a4ba36] hover:bg-[#94a632] text-white">
+            <Plus className="w-4 h-4 mr-2" />
+            Create Post
+          </Button>
+        </Link>
+      </div>
+
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <Card className="border-0 shadow-sm hover:shadow-md transition-shadow">
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-500 font-medium">Total Posts</p>
+                <p className="text-3xl font-bold text-gray-900 mt-1">{posts.length}</p>
+              </div>
+              <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center">
+                <FileText className="w-6 h-6 text-blue-600" />
+              </div>
             </div>
-            <div className="flex items-center space-x-4">
-              <Link href="/" target="_blank">
-                <Button variant="outline" size="sm">
-                  View Website
-                </Button>
-              </Link>
-              <Button variant="outline" size="sm" onClick={handleLogout}>
-                Logout
-              </Button>
+          </CardContent>
+        </Card>
+
+        <Card className="border-0 shadow-sm hover:shadow-md transition-shadow">
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-500 font-medium">Resources</p>
+                <p className="text-3xl font-bold text-gray-900 mt-1">{resources.length}</p>
+              </div>
+              <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center">
+                <FolderOpen className="w-6 h-6 text-green-600" />
+              </div>
             </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-0 shadow-sm hover:shadow-md transition-shadow">
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-500 font-medium">Featured</p>
+                <p className="text-3xl font-bold text-gray-900 mt-1">
+                  {posts.filter(p => p.featured).length}
+                </p>
+              </div>
+              <div className="w-12 h-12 bg-yellow-100 rounded-lg flex items-center justify-center">
+                <Star className="w-6 h-6 text-yellow-600" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-0 shadow-sm hover:shadow-md transition-shadow">
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-500 font-medium">Categories</p>
+                <p className="text-3xl font-bold text-gray-900 mt-1">
+                  {new Set(posts.map(p => p.category)).size}
+                </p>
+              </div>
+              <div className="w-12 h-12 bg-purple-100 rounded-lg flex items-center justify-center">
+                <TrendingUp className="w-6 h-6 text-purple-600" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Recent Posts */}
+      <Card className="border-0 shadow-sm">
+        <CardContent className="p-6">
+          <div className="flex items-center justify-between mb-6">
+            <h2 className="text-lg font-semibold text-gray-900">Recent Posts</h2>
+            <Link href="/admin/posts" className="text-sm text-[#a4ba36] hover:underline">
+              View all
+            </Link>
           </div>
-        </div>
-      </header>
 
-      {/* Main Content */}
-      <main className="container mx-auto px-4 py-8">
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-          <Card>
-            <CardContent className="p-6">
-              <div className="text-2xl font-bold text-gray-900">{posts.length}</div>
-              <div className="text-sm text-gray-600">Total Posts</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-6">
-              <div className="text-2xl font-bold text-gray-900">
-                {posts.filter(p => p.featured).length}
-              </div>
-              <div className="text-sm text-gray-600">Featured Posts</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-6">
-              <div className="text-2xl font-bold text-gray-900">
-                {posts.filter(p => p.category === 'DSTI/ NIPMO news').length}
-              </div>
-              <div className="text-sm text-gray-600">DSTI/NIPMO News</div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-6">
-              <div className="text-2xl font-bold text-gray-900">
-                {posts.filter(p => p.category === 'OTT Publications & Articles').length}
-              </div>
-              <div className="text-sm text-gray-600">OTT Publications</div>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Action Bar */}
-        <div className="flex justify-between items-center mb-6">
-          <h2 className="text-2xl font-bold text-gray-900">Blog Posts</h2>
-          <Link href="/admin/posts/new">
-            <Button className="bg-[#a4ba36] hover:bg-[#94a632] text-white">
-              <svg className="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20">
-                <path fillRule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clipRule="evenodd" />
-              </svg>
-              Create New Post
-            </Button>
-          </Link>
-        </div>
-
-        {/* Posts Table */}
-        {posts.length === 0 ? (
-          <Card>
-            <CardContent className="p-12 text-center">
-              <svg className="mx-auto h-12 w-12 text-gray-400 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
+          {posts.length === 0 ? (
+            <div className="text-center py-12">
+              <FileText className="mx-auto h-12 w-12 text-gray-300 mb-4" />
               <h3 className="text-lg font-medium text-gray-900 mb-2">No posts yet</h3>
-              <p className="text-gray-600 mb-4">Get started by creating your first blog post.</p>
+              <p className="text-gray-500 mb-4">Get started by creating your first blog post.</p>
               <Link href="/admin/posts/new">
                 <Button className="bg-[#a4ba36] hover:bg-[#94a632] text-white">
-                  Create New Post
+                  <Plus className="w-4 h-4 mr-2" />
+                  Create Post
                 </Button>
               </Link>
-            </CardContent>
-          </Card>
-        ) : (
-          <Card>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead className="bg-gray-50 border-b border-gray-200">
-                    <tr>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Title
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Category
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Author
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Date
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Featured
-                      </th>
-                      <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="bg-white divide-y divide-gray-200">
-                    {posts.map((post) => (
-                      <tr key={post.id} className="hover:bg-gray-50">
-                        <td className="px-6 py-4">
-                          <div className="text-sm font-medium text-gray-900">{post.title}</div>
-                        </td>
-                        <td className="px-6 py-4">
-                          <span className="inline-block px-2 py-1 text-xs font-medium text-[#a4ba36] bg-green-50 rounded-full">
-                            {post.category}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 text-sm text-gray-600">{post.author}</td>
-                        <td className="px-6 py-4 text-sm text-gray-600">{post.date}</td>
-                        <td className="px-6 py-4">
-                          <button
-                            onClick={() => toggleFeatured(post.id)}
-                            className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${
-                              post.featured
-                                ? 'bg-yellow-100 text-yellow-800'
-                                : 'bg-gray-100 text-gray-800'
-                            }`}
-                          >
-                            {post.featured ? (
-                              <>
-                                <svg className="w-3 h-3 mr-1" fill="currentColor" viewBox="0 0 20 20">
-                                  <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                                </svg>
-                                Featured
-                              </>
-                            ) : (
-                              'Not Featured'
-                            )}
-                          </button>
-                        </td>
-                        <td className="px-6 py-4 text-right text-sm font-medium space-x-2">
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-gray-200">
+                    <th className="text-left py-3 px-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Title
+                    </th>
+                    <th className="text-left py-3 px-4 text-xs font-semibold text-gray-500 uppercase tracking-wider hidden sm:table-cell">
+                      Category
+                    </th>
+                    <th className="text-left py-3 px-4 text-xs font-semibold text-gray-500 uppercase tracking-wider hidden md:table-cell">
+                      Date
+                    </th>
+                    <th className="text-left py-3 px-4 text-xs font-semibold text-gray-500 uppercase tracking-wider hidden lg:table-cell">
+                      Status
+                    </th>
+                    <th className="text-right py-3 px-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {posts.slice(0, 5).map((post) => (
+                    <tr key={post.id} className="hover:bg-gray-50 transition-colors">
+                      <td className="py-4 px-4">
+                        <span className="font-medium text-gray-900 line-clamp-1">
+                          {post.title}
+                        </span>
+                      </td>
+                      <td className="py-4 px-4 hidden sm:table-cell">
+                        <span className="inline-flex px-2.5 py-1 text-xs font-medium text-[#a4ba36] bg-green-50 rounded-full">
+                          {post.category}
+                        </span>
+                      </td>
+                      <td className="py-4 px-4 text-sm text-gray-500 hidden md:table-cell">
+                        {post.date}
+                      </td>
+                      <td className="py-4 px-4 hidden lg:table-cell">
+                        <button
+                          onClick={() => toggleFeatured(post.id)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full transition-colors ${
+                            post.featured
+                              ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
+                              : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                          }`}
+                        >
+                          <Star className={`w-3 h-3 ${post.featured ? 'fill-current' : ''}`} />
+                          {post.featured ? 'Featured' : 'Regular'}
+                        </button>
+                      </td>
+                      <td className="py-4 px-4 text-right">
+                        <div className="flex items-center justify-end gap-2">
                           <Link href={`/admin/posts/edit/${post.id}`}>
-                            <Button variant="outline" size="sm">
-                              Edit
+                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+                              <Edit className="w-4 h-4 text-gray-500" />
                             </Button>
                           </Link>
                           <Button
-                            variant="outline"
+                            variant="ghost"
                             size="sm"
+                            className="h-8 w-8 p-0 hover:bg-red-50 hover:text-red-600"
                             onClick={() => handleDelete(post.id)}
-                            className="text-red-600 hover:text-red-700 hover:bg-red-50"
                           >
-                            Delete
+                            <Trash2 className="w-4 h-4" />
                           </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Quick Links */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <Card className="border-0 shadow-sm hover:shadow-md transition-shadow cursor-pointer">
+          <Link href="/admin/resources">
+            <CardContent className="p-6">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 bg-[#a4ba36]/10 rounded-lg flex items-center justify-center">
+                  <FolderOpen className="w-6 h-6 text-[#a4ba36]" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-gray-900">Manage Resources</h3>
+                  <p className="text-sm text-gray-500">Upload and organize PDF resources</p>
+                </div>
               </div>
             </CardContent>
-          </Card>
-        )}
-      </main>
+          </Link>
+        </Card>
+
+        <Card className="border-0 shadow-sm hover:shadow-md transition-shadow cursor-pointer">
+          <Link href="/admin/categories">
+            <CardContent className="p-6">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 bg-[#21292b]/10 rounded-lg flex items-center justify-center">
+                  <TrendingUp className="w-6 h-6 text-[#21292b]" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-gray-900">Manage Categories</h3>
+                  <p className="text-sm text-gray-500">Organize your content categories</p>
+                </div>
+              </div>
+            </CardContent>
+          </Link>
+        </Card>
+      </div>
     </div>
   )
 }
