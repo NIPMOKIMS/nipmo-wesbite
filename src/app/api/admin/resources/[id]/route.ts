@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { getDb, type Resource, RESOURCE_TYPES, type ResourceType } from "@/lib/db";
+import {
+  type Resource,
+  RESOURCE_TYPES,
+  type ResourceType,
+  getResourceById,
+  updateResource,
+  softDeleteResource,
+} from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 
 /**
@@ -26,18 +33,12 @@ interface RouteParams {
  * GET /api/admin/resources/[id]
  * Get a single resource by ID
  */
-export async function GET(
-  request: NextRequest,
-  { params }: RouteParams
-) {
+export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
     // Check authentication
     const isAuthenticated = await checkAuth();
     if (!isAuthenticated) {
-      return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const { id } = await params;
@@ -49,10 +50,7 @@ export async function GET(
       );
     }
 
-    const db = getDb();
-    const resource = db.prepare(
-      "SELECT * FROM resources WHERE id = ? AND deleted_at IS NULL"
-    ).get(id) as Resource | undefined;
+    const resource = getResourceById(id);
 
     if (!resource) {
       return NextResponse.json(
@@ -75,18 +73,12 @@ export async function GET(
  * PUT /api/admin/resources/[id]
  * Update a resource
  */
-export async function PUT(
-  request: NextRequest,
-  { params }: RouteParams
-) {
+export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
     // Check authentication
     const isAuthenticated = await checkAuth();
     if (!isAuthenticated) {
-      return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const { id } = await params;
@@ -98,12 +90,8 @@ export async function PUT(
       );
     }
 
-    const db = getDb();
-
     // Check if resource exists
-    const existingResource = db.prepare(
-      "SELECT * FROM resources WHERE id = ? AND deleted_at IS NULL"
-    ).get(id) as Resource | undefined;
+    const existingResource = getResourceById(id);
 
     if (!existingResource) {
       return NextResponse.json(
@@ -113,11 +101,19 @@ export async function PUT(
     }
 
     const body = await request.json();
-    const { name, description, type, publication_date, status, file_path, file_name, file_size } = body;
+    const {
+      name,
+      description,
+      type,
+      publication_date,
+      status,
+      file_path,
+      file_name,
+      file_size,
+    } = body;
 
-    // Build update fields
-    const updates: string[] = [];
-    const updateParams: (string | number | null)[] = [];
+    // Build update object
+    const updates: Partial<Resource> = {};
 
     if (name !== undefined) {
       if (typeof name !== "string" || name.trim() === "") {
@@ -126,29 +122,27 @@ export async function PUT(
           { status: 400 }
         );
       }
-      updates.push("name = ?");
-      updateParams.push(name.trim());
+      updates.name = name.trim();
     }
 
     if (description !== undefined) {
-      updates.push("description = ?");
-      updateParams.push(description?.trim() || null);
+      updates.description = description?.trim() || null;
     }
 
     if (type !== undefined) {
       if (!RESOURCE_TYPES.includes(type as ResourceType)) {
         return NextResponse.json(
-          { error: `Invalid type. Must be one of: ${RESOURCE_TYPES.join(", ")}` },
+          {
+            error: `Invalid type. Must be one of: ${RESOURCE_TYPES.join(", ")}`,
+          },
           { status: 400 }
         );
       }
-      updates.push("type = ?");
-      updateParams.push(type);
+      updates.type = type;
     }
 
     if (publication_date !== undefined) {
-      updates.push("publication_date = ?");
-      updateParams.push(publication_date || null);
+      updates.publication_date = publication_date || null;
     }
 
     if (status !== undefined) {
@@ -158,46 +152,29 @@ export async function PUT(
           { status: 400 }
         );
       }
-      updates.push("status = ?");
-      updateParams.push(status);
+      updates.status = status;
     }
 
     if (file_path !== undefined) {
-      updates.push("file_path = ?");
-      updateParams.push(file_path || null);
+      updates.file_path = file_path || null;
     }
 
     if (file_name !== undefined) {
-      updates.push("file_name = ?");
-      updateParams.push(file_name || null);
+      updates.file_name = file_name || null;
     }
 
     if (file_size !== undefined) {
-      updates.push("file_size = ?");
-      updateParams.push(file_size || null);
+      updates.file_size = file_size || null;
     }
 
-    if (updates.length === 0) {
+    if (Object.keys(updates).length === 0) {
       return NextResponse.json(
         { error: "No fields to update" },
         { status: 400 }
       );
     }
 
-    // Add updated_at
-    updates.push("updated_at = ?");
-    updateParams.push(new Date().toISOString());
-
-    // Add id to params
-    updateParams.push(id);
-
-    const updateQuery = `UPDATE resources SET ${updates.join(", ")} WHERE id = ?`;
-    db.prepare(updateQuery).run(...updateParams);
-
-    // Fetch updated resource
-    const updatedResource = db.prepare(
-      "SELECT * FROM resources WHERE id = ?"
-    ).get(id) as Resource;
+    const updatedResource = updateResource(id, updates);
 
     return NextResponse.json({
       resource: updatedResource,
@@ -216,18 +193,12 @@ export async function PUT(
  * DELETE /api/admin/resources/[id]
  * Soft delete a resource (set deleted_at timestamp)
  */
-export async function DELETE(
-  request: NextRequest,
-  { params }: RouteParams
-) {
+export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
     // Check authentication
     const isAuthenticated = await checkAuth();
     if (!isAuthenticated) {
-      return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const { id } = await params;
@@ -239,12 +210,8 @@ export async function DELETE(
       );
     }
 
-    const db = getDb();
-
     // Check if resource exists and is not already deleted
-    const existingResource = db.prepare(
-      "SELECT * FROM resources WHERE id = ? AND deleted_at IS NULL"
-    ).get(id) as Resource | undefined;
+    const existingResource = getResourceById(id);
 
     if (!existingResource) {
       return NextResponse.json(
@@ -254,10 +221,7 @@ export async function DELETE(
     }
 
     // Soft delete by setting deleted_at timestamp
-    const now = new Date().toISOString();
-    db.prepare(
-      "UPDATE resources SET deleted_at = ?, updated_at = ? WHERE id = ?"
-    ).run(now, now, id);
+    softDeleteResource(id);
 
     return NextResponse.json({
       message: "Resource deleted successfully",

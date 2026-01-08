@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getDb, initializeDatabase, type Category } from "@/lib/db";
+import {
+  initializeDatabase,
+  getAllCategories,
+  getAllPosts,
+} from "@/lib/db";
 
 /**
  * GET /api/categories
@@ -10,42 +14,27 @@ export async function GET() {
     // Initialize database if needed
     initializeDatabase();
 
-    const db = getDb();
+    // Get all categories
+    const allCategories = getAllCategories();
 
-    // Get all categories with published post count
-    const categories = db
-      .prepare(
-        `
-      SELECT
-        c.id,
-        c.name,
-        c.slug,
-        c.description,
-        COUNT(p.id) as post_count
-      FROM categories c
-      LEFT JOIN posts p ON c.id = p.category_id
-        AND p.status = 'published'
-        AND p.deleted_at IS NULL
-      GROUP BY c.id
-      ORDER BY c.name ASC
-    `
-      )
-      .all() as {
-      id: string;
-      name: string;
-      slug: string;
-      description: string | null;
-      post_count: number;
-    }[];
+    // Get all published posts to count by category
+    const publishedPosts = getAllPosts({ status: "published" });
 
-    // Transform for frontend
-    const transformedCategories = categories.map((cat) => ({
-      id: cat.id,
-      name: cat.name,
-      slug: cat.slug,
-      description: cat.description,
-      postCount: cat.post_count,
-    }));
+    // Transform for frontend with published post count
+    const transformedCategories = allCategories
+      .map((cat) => {
+        const postCount = publishedPosts.filter(
+          (p) => p.category_id === cat.id
+        ).length;
+        return {
+          id: cat.id,
+          name: cat.name,
+          slug: cat.slug,
+          description: cat.description,
+          postCount,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
 
     return NextResponse.json({ categories: transformedCategories });
   } catch (error) {

@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { getDb, type Category } from "@/lib/db";
+import {
+  type Category,
+  getCategoryById,
+  getAllCategorySlugs,
+  getCategoryPostCount,
+  updateCategory,
+  deleteCategory,
+} from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 import { generateSlug } from "@/lib/utils";
 
@@ -36,21 +43,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     }
 
     const { id } = await params;
-    const db = getDb();
 
-    const category = db
-      .prepare(
-        `
-      SELECT
-        c.*,
-        COUNT(p.id) as post_count
-      FROM categories c
-      LEFT JOIN posts p ON c.id = p.category_id AND p.deleted_at IS NULL
-      WHERE c.id = ?
-      GROUP BY c.id
-    `
-      )
-      .get(id) as (Category & { post_count: number }) | undefined;
+    const category = getCategoryById(id);
 
     if (!category) {
       return NextResponse.json(
@@ -59,7 +53,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    return NextResponse.json({ category });
+    const categoryWithCount = {
+      ...category,
+      post_count: getCategoryPostCount(id),
+    };
+
+    return NextResponse.json({ category: categoryWithCount });
   } catch (error) {
     console.error("Error fetching category:", error);
     return NextResponse.json(
@@ -82,12 +81,9 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     }
 
     const { id } = await params;
-    const db = getDb();
 
     // Check if category exists
-    const existingCategory = db
-      .prepare("SELECT * FROM categories WHERE id = ?")
-      .get(id) as Category | undefined;
+    const existingCategory = getCategoryById(id);
 
     if (!existingCategory) {
       return NextResponse.json(
@@ -116,11 +112,9 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       slug = providedSlug.trim() || generateSlug(name || existingCategory.name);
 
       // Ensure slug is unique (excluding current category)
-      const existingSlugs = (
-        db.prepare("SELECT slug FROM categories WHERE id != ?").all(id) as {
-          slug: string;
-        }[]
-      ).map((c) => c.slug);
+      const existingSlugs = getAllCategorySlugs().filter(
+        (s) => s !== existingCategory.slug
+      );
 
       let uniqueSlug = slug;
       let counter = 1;
@@ -133,11 +127,9 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       // Auto-update slug if name changed and no slug provided
       slug = generateSlug(name);
 
-      const existingSlugs = (
-        db.prepare("SELECT slug FROM categories WHERE id != ?").all(id) as {
-          slug: string;
-        }[]
-      ).map((c) => c.slug);
+      const existingSlugs = getAllCategorySlugs().filter(
+        (s) => s !== existingCategory.slug
+      );
 
       let uniqueSlug = slug;
       let counter = 1;
@@ -148,44 +140,27 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       slug = uniqueSlug;
     }
 
-    const now = new Date().toISOString();
-
-    const updateStmt = db.prepare(`
-      UPDATE categories SET
-        name = ?,
-        slug = ?,
-        description = ?,
-        updated_at = ?
-      WHERE id = ?
-    `);
-
-    updateStmt.run(
-      name !== undefined ? name.trim() : existingCategory.name,
+    // Build updates object
+    const updates: Partial<Category> = {
+      name: name !== undefined ? name.trim() : existingCategory.name,
       slug,
-      description !== undefined
-        ? description?.trim() || null
-        : existingCategory.description,
-      now,
-      id
-    );
+      description:
+        description !== undefined
+          ? description?.trim() || null
+          : existingCategory.description,
+    };
+
+    updateCategory(id, updates);
 
     // Fetch updated category
-    const category = db
-      .prepare(
-        `
-      SELECT
-        c.*,
-        COUNT(p.id) as post_count
-      FROM categories c
-      LEFT JOIN posts p ON c.id = p.category_id AND p.deleted_at IS NULL
-      WHERE c.id = ?
-      GROUP BY c.id
-    `
-      )
-      .get(id) as Category & { post_count: number };
+    const updatedCategory = getCategoryById(id);
+    const categoryWithCount = {
+      ...updatedCategory,
+      post_count: getCategoryPostCount(id),
+    };
 
     return NextResponse.json({
-      category,
+      category: categoryWithCount,
       message: "Category updated successfully",
     });
   } catch (error) {
@@ -210,12 +185,9 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     }
 
     const { id } = await params;
-    const db = getDb();
 
     // Check if category exists
-    const existingCategory = db
-      .prepare("SELECT id, name FROM categories WHERE id = ?")
-      .get(id) as { id: string; name: string } | undefined;
+    const existingCategory = getCategoryById(id);
 
     if (!existingCategory) {
       return NextResponse.json(
@@ -225,23 +197,19 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     }
 
     // Check if any posts are using this category
-    const postsUsingCategory = db
-      .prepare(
-        "SELECT COUNT(*) as count FROM posts WHERE category_id = ? AND deleted_at IS NULL"
-      )
-      .get(id) as { count: number };
+    const postCount = getCategoryPostCount(id);
 
-    if (postsUsingCategory.count > 0) {
+    if (postCount > 0) {
       return NextResponse.json(
         {
-          error: `Cannot delete category "${existingCategory.name}" because it has ${postsUsingCategory.count} post(s) associated with it. Please reassign or delete these posts first.`,
+          error: `Cannot delete category "${existingCategory.name}" because it has ${postCount} post(s) associated with it. Please reassign or delete these posts first.`,
         },
         { status: 400 }
       );
     }
 
     // Delete the category
-    db.prepare("DELETE FROM categories WHERE id = ?").run(id);
+    deleteCategory(id);
 
     return NextResponse.json({ message: "Category deleted successfully" });
   } catch (error) {

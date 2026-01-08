@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, type Resource, RESOURCE_TYPES, type ResourceType } from "@/lib/db";
+import {
+  type Resource,
+  RESOURCE_TYPES,
+  type ResourceType,
+  getAllResources,
+} from "@/lib/db";
 
 /**
  * GET /api/resources
@@ -8,7 +13,6 @@ import { getDb, type Resource, RESOURCE_TYPES, type ResourceType } from "@/lib/d
  */
 export async function GET(request: NextRequest) {
   try {
-    const db = getDb();
     const { searchParams } = new URL(request.url);
 
     // Get filter parameters
@@ -17,26 +21,26 @@ export async function GET(request: NextRequest) {
     const limit = parseInt(searchParams.get("limit") || "20", 10);
     const offset = (page - 1) * limit;
 
-    // Build query - only published resources that are not deleted
-    let query = "SELECT * FROM resources WHERE status = 'published' AND deleted_at IS NULL";
-    const params: (string | number)[] = [];
+    // Get only published resources
+    const allResources = getAllResources({
+      type:
+        type && RESOURCE_TYPES.includes(type as ResourceType)
+          ? (type as ResourceType)
+          : undefined,
+      status: "published",
+    });
 
-    // Filter by type if provided
-    if (type && RESOURCE_TYPES.includes(type as ResourceType)) {
-      query += " AND type = ?";
-      params.push(type);
-    }
+    // Sort by publication_date descending, then created_at
+    allResources.sort((a, b) => {
+      const dateA = a.publication_date || a.created_at;
+      const dateB = b.publication_date || b.created_at;
+      return dateB.localeCompare(dateA);
+    });
 
-    // Get total count for pagination
-    const countQuery = query.replace("SELECT *", "SELECT COUNT(*) as count");
-    const countResult = db.prepare(countQuery).get(...params) as { count: number };
-    const total = countResult.count;
+    const total = allResources.length;
 
-    // Add ordering by publication_date (newest first), then created_at
-    query += " ORDER BY publication_date DESC, created_at DESC LIMIT ? OFFSET ?";
-    params.push(limit, offset);
-
-    const resources = db.prepare(query).all(...params) as Resource[];
+    // Apply pagination
+    const resources = allResources.slice(offset, offset + limit);
 
     // Transform resources for public consumption (exclude internal fields if needed)
     const publicResources = resources.map((resource) => ({

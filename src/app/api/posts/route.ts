@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, initializeDatabase, type Post } from "@/lib/db";
+import { initializeDatabase, getAllPosts } from "@/lib/db";
 
 /**
  * GET /api/posts
@@ -10,7 +10,6 @@ export async function GET(request: NextRequest) {
     // Initialize database if needed
     initializeDatabase();
 
-    const db = getDb();
     const { searchParams } = new URL(request.url);
 
     // Get filter parameters
@@ -20,72 +19,24 @@ export async function GET(request: NextRequest) {
     const limit = parseInt(searchParams.get("limit") || "10", 10);
     const offset = (page - 1) * limit;
 
-    // Build query - only published, non-deleted posts
-    let query = `
-      SELECT
-        p.id,
-        p.title,
-        p.slug,
-        p.excerpt,
-        p.featured_image,
-        p.author_name,
-        p.read_time,
-        p.meta_description,
-        p.views,
-        p.publication_date,
-        p.created_at,
-        c.id as category_id,
-        c.name as category_name,
-        c.slug as category_slug
-      FROM posts p
-      LEFT JOIN categories c ON p.category_id = c.id
-      WHERE p.status = 'published' AND p.deleted_at IS NULL
-    `;
-    const params: (string | number)[] = [];
+    // Get only published posts
+    const allPosts = getAllPosts({
+      categorySlug: categorySlug || undefined,
+      status: "published",
+      search: searchQuery || undefined,
+    });
 
-    // Filter by category slug if provided
-    if (categorySlug) {
-      query += " AND c.slug = ?";
-      params.push(categorySlug);
-    }
+    // Sort by publication_date descending, then by created_at
+    allPosts.sort((a, b) => {
+      const dateA = a.publication_date || a.created_at;
+      const dateB = b.publication_date || b.created_at;
+      return dateB.localeCompare(dateA);
+    });
 
-    // Filter by search query if provided
-    if (searchQuery) {
-      query += " AND (p.title LIKE ? OR p.excerpt LIKE ? OR p.author_name LIKE ?)";
-      const searchPattern = `%${searchQuery}%`;
-      params.push(searchPattern, searchPattern, searchPattern);
-    }
+    const total = allPosts.length;
 
-    // Get total count for pagination
-    const countQuery = query.replace(
-      /SELECT[\s\S]*?FROM posts p/,
-      "SELECT COUNT(*) as count FROM posts p"
-    );
-    const countResult = db.prepare(countQuery).get(...params) as {
-      count: number;
-    };
-    const total = countResult.count;
-
-    // Add ordering (by publication_date, then by created_at) and pagination
-    query += " ORDER BY COALESCE(p.publication_date, p.created_at) DESC LIMIT ? OFFSET ?";
-    params.push(limit, offset);
-
-    const posts = db.prepare(query).all(...params) as {
-      id: string;
-      title: string;
-      slug: string;
-      excerpt: string | null;
-      featured_image: string | null;
-      author_name: string | null;
-      read_time: number | null;
-      meta_description: string | null;
-      views: number;
-      publication_date: string | null;
-      created_at: string;
-      category_id: string | null;
-      category_name: string | null;
-      category_slug: string | null;
-    }[];
+    // Apply pagination
+    const posts = allPosts.slice(offset, offset + limit);
 
     // Transform posts for frontend
     const transformedPosts = posts.map((post) => ({

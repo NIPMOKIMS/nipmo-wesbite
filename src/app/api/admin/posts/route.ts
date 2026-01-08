@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { v4 as uuidv4 } from "uuid";
-import { getDb, type Post } from "@/lib/db";
+import {
+  type Post,
+  getAllPosts,
+  getAllPostSlugs,
+  getCategoryById,
+  createPost as createPostInDb,
+} from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 import { generateSlug } from "@/lib/utils";
 
@@ -32,7 +38,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const db = getDb();
     const { searchParams } = new URL(request.url);
 
     // Get filter parameters
@@ -43,49 +48,20 @@ export async function GET(request: NextRequest) {
     const limit = parseInt(searchParams.get("limit") || "20", 10);
     const offset = (page - 1) * limit;
 
-    // Build query with filters
-    let query = `
-      SELECT p.*, c.name as category_name, c.slug as category_slug
-      FROM posts p
-      LEFT JOIN categories c ON p.category_id = c.id
-      WHERE p.deleted_at IS NULL
-    `;
-    const params: (string | number)[] = [];
+    // Get filtered posts
+    const allPosts = getAllPosts({
+      categoryId: categoryId || undefined,
+      status: status === "draft" || status === "published" ? status : undefined,
+      search: search || undefined,
+    });
 
-    if (categoryId) {
-      query += " AND p.category_id = ?";
-      params.push(categoryId);
-    }
+    // Sort by created_at descending
+    allPosts.sort((a, b) => b.created_at.localeCompare(a.created_at));
 
-    if (status && (status === "draft" || status === "published")) {
-      query += " AND p.status = ?";
-      params.push(status);
-    }
+    const total = allPosts.length;
 
-    if (search) {
-      query += " AND (p.title LIKE ? OR p.content LIKE ? OR p.excerpt LIKE ?)";
-      const searchPattern = `%${search}%`;
-      params.push(searchPattern, searchPattern, searchPattern);
-    }
-
-    // Get total count for pagination
-    const countQuery = query.replace(
-      /SELECT p\.\*, c\.name as category_name, c\.slug as category_slug/,
-      "SELECT COUNT(*) as count"
-    );
-    const countResult = db.prepare(countQuery).get(...params) as {
-      count: number;
-    };
-    const total = countResult.count;
-
-    // Add ordering and pagination
-    query += " ORDER BY p.created_at DESC LIMIT ? OFFSET ?";
-    params.push(limit, offset);
-
-    const posts = db.prepare(query).all(...params) as (Post & {
-      category_name: string | null;
-      category_slug: string | null;
-    })[];
+    // Apply pagination
+    const posts = allPosts.slice(offset, offset + limit);
 
     return NextResponse.json({
       posts,
@@ -137,18 +113,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Title is required" }, { status: 400 });
     }
 
-    const db = getDb();
-
     // Generate or use provided slug
     let slug = providedSlug?.trim() || generateSlug(title);
 
     // Ensure slug is unique
-    const existingSlugs = (
-      db.prepare("SELECT slug FROM posts WHERE deleted_at IS NULL").all() as {
-        slug: string;
-      }[]
-    ).map((p) => p.slug);
-
+    const existingSlugs = getAllPostSlugs();
     let uniqueSlug = slug;
     let counter = 1;
     while (existingSlugs.includes(uniqueSlug)) {
@@ -159,9 +128,7 @@ export async function POST(request: NextRequest) {
 
     // Validate category_id if provided
     if (category_id) {
-      const category = db
-        .prepare("SELECT id FROM categories WHERE id = ?")
-        .get(category_id);
+      const category = getCategoryById(category_id);
       if (!category) {
         return NextResponse.json(
           { error: "Invalid category_id" },
@@ -176,46 +143,30 @@ export async function POST(request: NextRequest) {
     const now = new Date().toISOString();
     const id = uuidv4();
 
-    const insertStmt = db.prepare(`
-      INSERT INTO posts (
-        id, title, slug, content, excerpt, featured_image, category_id,
-        author_name, read_time, meta_description, status, views,
-        publication_date, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    insertStmt.run(
+    const newPost: Post = {
       id,
-      title.trim(),
+      title: title.trim(),
       slug,
-      content?.trim() || null,
-      excerpt?.trim() || null,
-      featured_image || null,
-      category_id || null,
-      author_name?.trim() || null,
-      read_time ? parseInt(read_time, 10) : null,
-      meta_description?.trim() || null,
-      validStatus,
-      0, // views
-      publication_date || null,
-      now,
-      now
-    );
-
-    // Fetch the created post with category info
-    const post = db
-      .prepare(
-        `
-      SELECT p.*, c.name as category_name, c.slug as category_slug
-      FROM posts p
-      LEFT JOIN categories c ON p.category_id = c.id
-      WHERE p.id = ?
-    `
-      )
-      .get(id) as Post & {
-      category_name: string | null;
-      category_slug: string | null;
+      content: content?.trim() || null,
+      excerpt: excerpt?.trim() || null,
+      featured_image: featured_image || null,
+      category_id: category_id || null,
+      author_name: author_name?.trim() || null,
+      read_time: read_time ? parseInt(read_time, 10) : null,
+      meta_description: meta_description?.trim() || null,
+      status: validStatus,
+      views: 0,
+      publication_date: publication_date || null,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
     };
+
+    createPostInDb(newPost);
+
+    // Get the post with category info
+    const posts = getAllPosts();
+    const post = posts.find((p) => p.id === id);
 
     return NextResponse.json(
       { post, message: "Post created successfully" },

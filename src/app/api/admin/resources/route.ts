@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { v4 as uuidv4 } from "uuid";
-import { getDb, type Resource, RESOURCE_TYPES, type ResourceType } from "@/lib/db";
+import {
+  type Resource,
+  RESOURCE_TYPES,
+  type ResourceType,
+  getAllResources,
+  createResource as createResourceInDb,
+} from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 
 /**
@@ -28,13 +34,9 @@ export async function GET(request: NextRequest) {
     // Check authentication
     const isAuthenticated = await checkAuth();
     if (!isAuthenticated) {
-      return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const db = getDb();
     const { searchParams } = new URL(request.url);
 
     // Get filter parameters
@@ -45,36 +47,20 @@ export async function GET(request: NextRequest) {
     const limit = parseInt(searchParams.get("limit") || "20", 10);
     const offset = (page - 1) * limit;
 
-    // Build query with filters
-    let query = "SELECT * FROM resources WHERE deleted_at IS NULL";
-    const params: (string | number)[] = [];
+    // Get filtered resources
+    const allResources = getAllResources({
+      type: type && RESOURCE_TYPES.includes(type as ResourceType) ? (type as ResourceType) : undefined,
+      status: status === "draft" || status === "published" ? status : undefined,
+      search: search || undefined,
+    });
 
-    if (type && RESOURCE_TYPES.includes(type as ResourceType)) {
-      query += " AND type = ?";
-      params.push(type);
-    }
+    // Sort by created_at descending
+    allResources.sort((a, b) => b.created_at.localeCompare(a.created_at));
 
-    if (status && (status === "draft" || status === "published")) {
-      query += " AND status = ?";
-      params.push(status);
-    }
+    const total = allResources.length;
 
-    if (search) {
-      query += " AND (name LIKE ? OR description LIKE ?)";
-      const searchPattern = `%${search}%`;
-      params.push(searchPattern, searchPattern);
-    }
-
-    // Get total count for pagination
-    const countQuery = query.replace("SELECT *", "SELECT COUNT(*) as count");
-    const countResult = db.prepare(countQuery).get(...params) as { count: number };
-    const total = countResult.count;
-
-    // Add ordering and pagination
-    query += " ORDER BY created_at DESC LIMIT ? OFFSET ?";
-    params.push(limit, offset);
-
-    const resources = db.prepare(query).all(...params) as Resource[];
+    // Apply pagination
+    const resources = allResources.slice(offset, offset + limit);
 
     return NextResponse.json({
       resources,
@@ -103,21 +89,24 @@ export async function POST(request: NextRequest) {
     // Check authentication
     const isAuthenticated = await checkAuth();
     if (!isAuthenticated) {
-      return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const body = await request.json();
-    const { name, description, type, publication_date, status, file_path, file_name, file_size } = body;
+    const {
+      name,
+      description,
+      type,
+      publication_date,
+      status,
+      file_path,
+      file_name,
+      file_size,
+    } = body;
 
     // Validate required fields
     if (!name || typeof name !== "string" || name.trim() === "") {
-      return NextResponse.json(
-        { error: "Name is required" },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Name is required" }, { status: 400 });
     }
 
     if (!type || !RESOURCE_TYPES.includes(type as ResourceType)) {
@@ -130,33 +119,25 @@ export async function POST(request: NextRequest) {
     // Validate status if provided
     const validStatus = status === "published" ? "published" : "draft";
 
-    const db = getDb();
     const now = new Date().toISOString();
     const id = uuidv4();
 
-    const insertStmt = db.prepare(`
-      INSERT INTO resources (
-        id, type, name, description, file_path, file_name, file_size,
-        publication_date, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    insertStmt.run(
+    const newResource: Resource = {
       id,
-      type,
-      name.trim(),
-      description?.trim() || null,
-      file_path || null,
-      file_name || null,
-      file_size || null,
-      publication_date || null,
-      validStatus,
-      now,
-      now
-    );
+      type: type as ResourceType,
+      name: name.trim(),
+      description: description?.trim() || null,
+      file_path: file_path || null,
+      file_name: file_name || null,
+      file_size: file_size || null,
+      publication_date: publication_date || null,
+      status: validStatus,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
 
-    // Fetch the created resource
-    const resource = db.prepare("SELECT * FROM resources WHERE id = ?").get(id) as Resource;
+    const resource = createResourceInDb(newResource);
 
     return NextResponse.json(
       { resource, message: "Resource created successfully" },

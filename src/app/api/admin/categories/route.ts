@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { v4 as uuidv4 } from "uuid";
-import { getDb, type Category } from "@/lib/db";
+import {
+  type Category,
+  getAllCategories,
+  getAllCategorySlugs,
+  getCategoryPostCount,
+  createCategory as createCategoryInDb,
+} from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 import { generateSlug } from "@/lib/utils";
 
@@ -32,22 +38,15 @@ export async function GET() {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const db = getDb();
-
     // Get all categories with post count
-    const categories = db
-      .prepare(
-        `
-      SELECT
-        c.*,
-        COUNT(p.id) as post_count
-      FROM categories c
-      LEFT JOIN posts p ON c.id = p.category_id AND p.deleted_at IS NULL
-      GROUP BY c.id
-      ORDER BY c.name ASC
-    `
-      )
-      .all() as (Category & { post_count: number })[];
+    const allCategories = getAllCategories();
+
+    const categories = allCategories
+      .map((cat) => ({
+        ...cat,
+        post_count: getCategoryPostCount(cat.id),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
 
     return NextResponse.json({ categories });
   } catch (error) {
@@ -79,16 +78,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
     }
 
-    const db = getDb();
-
     // Generate or use provided slug
     let slug = providedSlug?.trim() || generateSlug(name);
 
     // Ensure slug is unique
-    const existingSlugs = (
-      db.prepare("SELECT slug FROM categories").all() as { slug: string }[]
-    ).map((c) => c.slug);
-
+    const existingSlugs = getAllCategorySlugs();
     let uniqueSlug = slug;
     let counter = 1;
     while (existingSlugs.includes(uniqueSlug)) {
@@ -100,24 +94,16 @@ export async function POST(request: NextRequest) {
     const now = new Date().toISOString();
     const id = uuidv4();
 
-    const insertStmt = db.prepare(`
-      INSERT INTO categories (id, name, slug, description, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-
-    insertStmt.run(
+    const newCategory: Category = {
       id,
-      name.trim(),
+      name: name.trim(),
       slug,
-      description?.trim() || null,
-      now,
-      now
-    );
+      description: description?.trim() || null,
+      created_at: now,
+      updated_at: now,
+    };
 
-    // Fetch the created category
-    const category = db
-      .prepare("SELECT * FROM categories WHERE id = ?")
-      .get(id) as Category;
+    const category = createCategoryInDb(newCategory);
 
     return NextResponse.json(
       { category, message: "Category created successfully" },
